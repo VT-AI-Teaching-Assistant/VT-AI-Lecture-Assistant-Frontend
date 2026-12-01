@@ -22,6 +22,10 @@ type ChatMessage = {
   sources?: SourceInfo[] | null;
   /** A saved question whose answer never arrived (cancelled or failed). */
   unanswered?: boolean;
+  /** A live answer the chat didn't save, because it may include grade information. */
+  notSaved?: boolean;
+  /** A saved answer replaced by a placeholder (grade information): the question to ask again. */
+  redactedQuestion?: string;
 };
 
 const newMessageId = (): string =>
@@ -46,6 +50,8 @@ const toChatMessages = (saved: ConversationMessage[]): ChatMessage[] =>
     timestamp: formatTimestamp(new Date(m.createdAt)),
     sources: m.sources,
     unanswered: m.role === 'user' && saved[i + 1]?.role !== 'assistant',
+    redactedQuestion:
+      m.redacted && saved[i - 1]?.role === 'user' ? saved[i - 1].content : undefined,
   }));
 
 // Sparkle icon for AI
@@ -243,7 +249,8 @@ const Chat = () => {
         text: response.answer,
         isUser: false,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        sources: response.sources
+        sources: response.sources,
+        notSaved: response.redacted === true
       };
 
       setMessages((prev) => [...prev, aiMessage]);
@@ -282,12 +289,13 @@ const Chat = () => {
     const timestamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     let text = '';
     let sources: SourceInfo[] | null = null;
+    let notSaved = false;
     let shown = false;
 
     // Re-render at most once per animation frame, however fast chunks arrive
     const render = () => {
       renderFrameRef.current = null;
-      const message: ChatMessage = { id, text, isUser: false, timestamp, sources };
+      const message: ChatMessage = { id, text, isUser: false, timestamp, sources, notSaved };
       if (!shown) {
         shown = true;
         setStreamingId(id);
@@ -325,7 +333,10 @@ const Chat = () => {
             text += chunk;
             scheduleRender();
           },
-          onDone: (done) => handleSavedTurn(done),
+          onDone: (done) => {
+            notSaved = done.redacted === true;
+            handleSavedTurn(done);
+          },
           onError: (message) => {
             // Don't cite sources for an answer that failed
             sources = null;
@@ -555,6 +566,25 @@ const Chat = () => {
                           className="text-[#630031] hover:underline"
                         >
                           ask again
+                        </button>
+                      </p>
+                    )}
+
+                    {/* Live answer that the chat didn't save */}
+                    {!message.isUser && message.notSaved && (
+                      <p className="mt-1 text-xs text-gray-500">
+                        Not saved: may include grade information.
+                      </p>
+                    )}
+
+                    {/* Saved placeholder for a grade answer */}
+                    {!message.isUser && message.redactedQuestion && (
+                      <p className="mt-1 text-xs text-gray-500">
+                        <button
+                          onClick={() => setInputValue(message.redactedQuestion ?? '')}
+                          className="text-[#630031] hover:underline"
+                        >
+                          Ask again
                         </button>
                       </p>
                     )}

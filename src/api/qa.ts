@@ -15,12 +15,14 @@ export interface QaRequest {
  * - conversationId is the chat the turn was saved to (new on a first turn).
  * - All are null/absent if the turn couldn't be saved.
  * - logId is null for grade questions.
+ * - redacted is true when the chat saved a placeholder instead of this answer (grade information).
  */
 export interface QaConversationFields {
   conversationId?: string | null;
   messageId?: string | null;
   logId?: number | null;
   conversationTitle?: string | null;
+  redacted?: boolean;
 }
 
 export interface SourceInfo {

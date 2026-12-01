@@ -22,6 +22,7 @@ export interface ConversationListPage {
 /**
  * One saved message. sources and logId are only set on assistant messages; logId is
  * null when the exchange wasn't logged (grade questions), so it can't be disputed.
+ * redacted is true for an answer saved as a placeholder because it may include grades.
  */
 export interface ConversationMessage {
   id: string;
@@ -29,6 +30,7 @@ export interface ConversationMessage {
   content: string;
   sources: SourceInfo[] | null;
   logId: number | null;
+  redacted?: boolean;
   createdAt: string;
 }
 
