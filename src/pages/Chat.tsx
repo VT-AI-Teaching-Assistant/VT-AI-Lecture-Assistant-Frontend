@@ -4,6 +4,8 @@ import axios from 'axios';
 import { useCourse } from '../context/CourseContext';
 import { qaApiService, QaConversationFields, QaStreamError, SourceInfo } from '../api/qa';
 import { chatApiService, ConversationMessage } from '../api/chat';
+import ChatHistoryPanel from '../components/ChatHistoryPanel';
+import { ChatBubbleLeftRightIcon, PlusIcon } from '@heroicons/react/24/outline';
 import { formatMarkdown } from '../utils/markdownFormatter';
 
 // Stream answers as they're generated (POST /qa/ask/stream). Off unless set to "true".
@@ -95,6 +97,9 @@ const Chat = () => {
   // Opening a saved chat from the URL
   const [isLoadingConversation, setIsLoadingConversation] = useState<boolean>(false);
   const [conversationError, setConversationError] = useState<string | null>(null);
+  // Chat list: reloaded after each answer; a drawer below the lg breakpoint
+  const [historyRefreshKey, setHistoryRefreshKey] = useState<number>(0);
+  const [isHistoryOpen, setIsHistoryOpen] = useState<boolean>(false);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const streamAbortRef = useRef<AbortController | null>(null);
@@ -182,6 +187,21 @@ const Chat = () => {
     }
     previousCourseIdRef.current = courseId;
   }, [courseId, navigate]);
+
+  /** Clear the page for a new chat (also when the URL is already /chat). */
+  const startNewChat = (): void => {
+    if (routeConversationId) {
+      navigate('/chat');
+      return;
+    }
+    streamAbortRef.current?.abort();
+    chatViewRef.current += 1;
+    activeConversationRef.current = null;
+    setMessages([]);
+    setExpandedSources(new Set());
+    setConversationError(null);
+    setInputValue('');
+  };
 
   /** After an answer: remember the chat it was saved to, and put its ID in the URL. */
   const handleSavedTurn = (saved: QaConversationFields): void => {
@@ -379,6 +399,9 @@ const Chat = () => {
     const query = inputValue.trim();
     setInputValue('');
     await (QA_STREAMING ? getStreamedAIResponse(query) : getAIResponse(query));
+    // New chat, new title or new order: refresh the list (also after a failed answer,
+    // whose question was still saved)
+    setHistoryRefreshKey((k) => k + 1);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>): void => {
@@ -400,8 +423,35 @@ const Chat = () => {
 
   return (
     <div className="chat-modern -mx-4 sm:-mx-6 lg:-mx-8 -my-8 h-[calc(100vh-4rem)] lg:h-screen bg-[#fafafa] flex">
+      <ChatHistoryPanel
+        courseId={courseId}
+        activeConversationId={routeConversationId ?? null}
+        refreshKey={historyRefreshKey}
+        onNewChat={startNewChat}
+        isOpen={isHistoryOpen}
+        onClose={() => setIsHistoryOpen(false)}
+      />
+
       {/* Chat column: messages scroll, the input stays below them */}
       <div className="flex-1 min-w-0 flex flex-col">
+      {/* Small screens: open the chat list, or start a new chat */}
+      <div className="lg:hidden flex items-center justify-between px-4 py-2 border-b border-gray-100">
+        <button
+          onClick={() => setIsHistoryOpen(true)}
+          className="flex items-center gap-2 text-sm text-gray-600 hover:text-gray-900"
+        >
+          <ChatBubbleLeftRightIcon className="w-5 h-5" />
+          Chats
+        </button>
+        <button
+          onClick={startNewChat}
+          className="flex items-center gap-1 text-sm text-gray-600 hover:text-gray-900"
+          aria-label="New chat"
+        >
+          <PlusIcon className="w-5 h-5" />
+          New
+        </button>
+      </div>
       {/* Messages Area - scrollable */}
       <div className="flex-1 overflow-y-auto">
       <div className="max-w-3xl mx-auto px-4 py-6 min-h-full flex flex-col">
