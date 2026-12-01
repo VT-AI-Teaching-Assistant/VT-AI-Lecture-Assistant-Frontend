@@ -1,18 +1,50 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import axios from 'axios';
 import { useCourse } from '../context/CourseContext';
-import { qaApiService, QaStreamError, SourceInfo } from '../api/qa';
+import { qaApiService, QaConversationFields, QaStreamError, SourceInfo } from '../api/qa';
+import { chatApiService, ConversationMessage } from '../api/chat';
 import { formatMarkdown } from '../utils/markdownFormatter';
 
 // Stream answers as they're generated (POST /qa/ask/stream). Off unless set to "true".
 const QA_STREAMING = process.env.REACT_APP_QA_STREAMING === 'true';
 
+// Same limit as the backend (QaRequest.MAX_QUESTION_CHARS) and the QA service
+const MAX_QUESTION_CHARS = 1000;
+
 type ChatMessage = {
-  id: number;
+  id: string;
   text: string;
   isUser: boolean;
   timestamp: string;
   sources?: SourceInfo[] | null;
+  /** A saved question whose answer never arrived (cancelled or failed). */
+  unanswered?: boolean;
 };
+
+const newMessageId = (): string =>
+  typeof crypto !== 'undefined' && 'randomUUID' in crypto
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
+/** Time for today's messages; date and time for older ones. */
+const formatTimestamp = (date: Date): string => {
+  const time = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return date.toDateString() === new Date().toDateString()
+    ? time
+    : `${date.toLocaleDateString([], { month: 'short', day: 'numeric' })}, ${time}`;
+};
+
+/** Saved messages as shown in the chat; a question not followed by an answer is marked. */
+const toChatMessages = (saved: ConversationMessage[]): ChatMessage[] =>
+  saved.map((m, i) => ({
+    id: m.id,
+    text: m.content,
+    isUser: m.role === 'user',
+    timestamp: formatTimestamp(new Date(m.createdAt)),
+    sources: m.sources,
+    unanswered: m.role === 'user' && saved[i + 1]?.role !== 'assistant',
+  }));
 
 // Sparkle icon for AI
 const SparkleIcon = ({ className = "w-5 h-5" }: { className?: string }) => (
@@ -57,14 +89,31 @@ const Chat = () => {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [inputValue, setInputValue] = useState<string>('');
   const [isLoading, setIsLoading] = useState<boolean>(false);
-  const [expandedSources, setExpandedSources] = useState<Set<number>>(new Set());
+  const [expandedSources, setExpandedSources] = useState<Set<string>>(new Set());
   // Id of the AI message currently being streamed in, if any
-  const [streamingId, setStreamingId] = useState<number | null>(null);
+  const [streamingId, setStreamingId] = useState<string | null>(null);
+  // Opening a saved chat from the URL
+  const [isLoadingConversation, setIsLoadingConversation] = useState<boolean>(false);
+  const [conversationError, setConversationError] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const streamAbortRef = useRef<AbortController | null>(null);
   const renderFrameRef = useRef<number | null>(null);
+  // The saved chat on screen (null = a new chat not saved yet); sent with each question
+  const activeConversationRef = useRef<string | null>(null);
+  // Set when the first answer creates a chat, so the URL catching up to /chat/:id
+  // doesn't reload (and wipe) the chat already on screen
+  const justCreatedConversationRef = useRef<string | null>(null);
+  // Bumped whenever a different chat is shown. A non-streamed answer (which can't be
+  // aborted) that arrives after the user switched chats is dropped, not appended.
+  const chatViewRef = useRef<number>(0);
+  const { conversationId: routeConversationId } = useParams<{ conversationId?: string }>();
+  const navigate = useNavigate();
   const { selectedCourse } = useCourse();
+  const courseId = selectedCourse?.course_id;
+  const courseIdRef = useRef<number | undefined>(courseId);
+  courseIdRef.current = courseId;
+  const previousCourseIdRef = useRef<number | undefined>(courseId);
 
   const scrollToBottom = (): void => {
     // Smooth scrolling on every streamed chunk stutters; jump instead while streaming
@@ -83,6 +132,67 @@ const Chat = () => {
     }
   }, []);
 
+  // Show the chat named in the URL: /chat is a new chat, /chat/:id a saved one
+  useEffect(() => {
+    const id = routeConversationId ?? null;
+    if (id !== null && id === justCreatedConversationRef.current) {
+      justCreatedConversationRef.current = null;
+      return; // the URL caught up with the chat the first answer just created
+    }
+    streamAbortRef.current?.abort();
+    chatViewRef.current += 1;
+    activeConversationRef.current = id;
+    setMessages([]);
+    setExpandedSources(new Set());
+    setConversationError(null);
+    if (!id) {
+      setIsLoadingConversation(false);
+      return;
+    }
+
+    let cancelled = false;
+    setIsLoadingConversation(true);
+    chatApiService.getConversation(id)
+      .then((conversation) => {
+        if (cancelled) return;
+        const currentCourseId = courseIdRef.current;
+        if (currentCourseId !== undefined && conversation.courseId !== currentCourseId) {
+          setConversationError('This chat belongs to a different course. Switch to that course to open it.');
+          return;
+        }
+        setMessages(toChatMessages(conversation.messages));
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        console.error('Failed to load chat:', error);
+        setConversationError(axios.isAxiosError(error) && error.response?.status === 404
+          ? "This chat doesn't exist, or it isn't yours."
+          : "Couldn't load this chat. Please try again.");
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingConversation(false);
+      });
+    return () => { cancelled = true; };
+  }, [routeConversationId]);
+
+  // Switching course starts a new chat (a chat belongs to one course)
+  useEffect(() => {
+    if (previousCourseIdRef.current !== undefined && courseId !== previousCourseIdRef.current) {
+      navigate('/chat');
+    }
+    previousCourseIdRef.current = courseId;
+  }, [courseId, navigate]);
+
+  /** After an answer: remember the chat it was saved to, and put its ID in the URL. */
+  const handleSavedTurn = (saved: QaConversationFields): void => {
+    const id = saved.conversationId;
+    if (id && id !== activeConversationRef.current) {
+      activeConversationRef.current = id;
+      justCreatedConversationRef.current = id;
+      navigate(`/chat/${id}`, { replace: true });
+    }
+  };
+
   // Auto-resize textarea
   useEffect(() => {
     if (textareaRef.current) {
@@ -93,6 +203,7 @@ const Chat = () => {
 
   const getAIResponse = async (userMessage: string): Promise<void> => {
     setIsLoading(true);
+    const view = chatViewRef.current;
 
     try {
       if (!selectedCourse) {
@@ -102,11 +213,13 @@ const Chat = () => {
       const response = await qaApiService.askQuestion(
         userMessage,
         selectedCourse.course_id,
-        selectedCourse.title || undefined
+        selectedCourse.title || undefined,
+        activeConversationRef.current ?? undefined
       );
+      if (view !== chatViewRef.current) return; // the user opened another chat meanwhile
 
       const aiMessage: ChatMessage = {
-        id: Date.now(),
+        id: newMessageId(),
         text: response.answer,
         isUser: false,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
@@ -114,11 +227,13 @@ const Chat = () => {
       };
 
       setMessages((prev) => [...prev, aiMessage]);
+      handleSavedTurn(response);
     } catch (error) {
       console.error('QA API error:', error);
+      if (view !== chatViewRef.current) return;
 
       const errorMessage: ChatMessage = {
-        id: Date.now(),
+        id: newMessageId(),
         text: error instanceof Error
           ? error.message
           : 'Sorry, I encountered an error. Please try again.',
@@ -143,9 +258,7 @@ const Chat = () => {
     }
 
     setIsLoading(true);
-    // The user's message was just given id Date.now(), usually in this same millisecond;
-    // +1 keeps the ids distinct so updates to this message can't overwrite it.
-    const id = Date.now() + 1;
+    const id = newMessageId();
     const timestamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     let text = '';
     let sources: SourceInfo[] | null = null;
@@ -192,13 +305,15 @@ const Chat = () => {
             text += chunk;
             scheduleRender();
           },
+          onDone: (done) => handleSavedTurn(done),
           onError: (message) => {
             // Don't cite sources for an answer that failed
             sources = null;
             text = text ? `${text}\n\n*${message}*` : message;
           },
         },
-        controller.signal
+        controller.signal,
+        activeConversationRef.current ?? undefined
       );
       if (!text) {
         text = 'Sorry, I encountered an error. Please try again.';
@@ -226,7 +341,7 @@ const Chat = () => {
     }
   };
 
-  const toggleSources = (messageId: number) => {
+  const toggleSources = (messageId: string) => {
     setExpandedSources(prev => {
       const next = new Set(prev);
       if (next.has(messageId)) {
@@ -255,7 +370,7 @@ const Chat = () => {
     if (!inputValue.trim() || isLoading) return;
 
     const userMessage: ChatMessage = {
-      id: Date.now(),
+      id: newMessageId(),
       text: inputValue.trim(),
       isUser: true,
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
@@ -281,6 +396,7 @@ const Chat = () => {
   ];
 
   const hasMessages = messages.length > 0;
+  const showWelcome = !hasMessages && !isLoadingConversation && !conversationError;
 
   return (
     <div className="chat-modern -mx-4 sm:-mx-6 lg:-mx-8 -my-8 h-[calc(100vh-4rem)] lg:h-screen bg-[#fafafa] flex">
@@ -290,8 +406,28 @@ const Chat = () => {
       <div className="flex-1 overflow-y-auto">
       <div className="max-w-3xl mx-auto px-4 py-6 min-h-full flex flex-col">
 
+        {/* Opening a saved chat */}
+        {isLoadingConversation && (
+          <div className="flex-1 flex items-center justify-center">
+            <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-[#630031]" />
+          </div>
+        )}
+
+        {/* Saved chat couldn't be opened */}
+        {conversationError && (
+          <div className="flex-1 flex flex-col items-center justify-center text-center">
+            <p className="text-gray-700 mb-4">{conversationError}</p>
+            <button
+              onClick={() => navigate('/chat')}
+              className="px-4 py-2 bg-[#630031] text-white rounded-xl text-sm hover:bg-[#7a003d] transition-colors"
+            >
+              Start a new chat
+            </button>
+          </div>
+        )}
+
         {/* Welcome State */}
-        {!hasMessages && (
+        {showWelcome && (
           <div className="flex-1 flex flex-col items-center justify-center text-center">
               {/* Logo/Icon */}
               <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-[#630031] to-[#8a1145] flex items-center justify-center mb-6 shadow-lg shadow-[#630031]/20">
@@ -359,6 +495,19 @@ const Chat = () => {
                         </div>
                       )}
                     </div>
+
+                    {/* Saved question that never got an answer */}
+                    {message.isUser && message.unanswered && (
+                      <p className="mt-1 text-xs text-gray-500">
+                        No answer —{' '}
+                        <button
+                          onClick={() => setInputValue(message.text)}
+                          className="text-[#630031] hover:underline"
+                        >
+                          ask again
+                        </button>
+                      </p>
+                    )}
 
                     {/* Sources Section */}
                     {!message.isUser && message.sources && message.sources.length > 0 && (
@@ -469,10 +618,11 @@ const Chat = () => {
                 onChange={(e) => setInputValue(e.target.value)}
                 onKeyDown={handleKeyDown}
                 placeholder="Ask anything..."
+                maxLength={MAX_QUESTION_CHARS}
                 className="w-full px-4 py-3 pr-14 bg-transparent resize-none focus:outline-none text-gray-900 placeholder-gray-400 text-[15px] leading-relaxed"
                 rows={1}
                 style={{ maxHeight: '200px' }}
-                disabled={isLoading}
+                disabled={isLoading || isLoadingConversation || Boolean(conversationError)}
               />
               <button
                 type="submit"
