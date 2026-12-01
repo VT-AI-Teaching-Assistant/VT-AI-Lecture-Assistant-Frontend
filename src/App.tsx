@@ -66,6 +66,11 @@ function App() {
                             <Chat />
                           </ProtectedRoute>
                         } />
+                        <Route path="/chat/:conversationId" element={
+                          <ProtectedRoute>
+                            <Chat />
+                          </ProtectedRoute>
+                        } />
                         <Route path="/lectures" element={
                           <ProtectedRoute>
                             <Lectures />

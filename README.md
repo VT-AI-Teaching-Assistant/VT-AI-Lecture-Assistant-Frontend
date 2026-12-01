@@ -15,10 +15,20 @@ React + TypeScript frontend for the Virginia Tech AI Lecture Assistant. It provi
 ### Protected Routes (require authentication)
 - **Profile** (`/profile`): User info and academic context; course registration.
 - **Home** (`/home`): Announcements and discussions (Piazza-style).
-- **Chat** (`/chat`): AI Q&A with course-aware context; markdown, copy, typing indicators.
+- **Chat** (`/chat`, `/chat/:conversationId`): AI Q&A with course-aware context; markdown, copy, typing indicators.
+  - **Saved chats:** students and instructors get conversations that are saved on the server, so they work across devices.
+    - Follow-up questions use the earlier messages as context. The QA service rewrites a follow-up like "what about part 2?" into a full question before searching the course material.
+    - After the first answer, the URL becomes `/chat/<id>`. That link, a page reload and the back button all reopen the chat with its sources.
+    - A question whose answer was cancelled or failed is shown with "No answer — ask again".
+    - Questions are limited to 1000 characters (the same limit as the backend).
+    - Switching course starts a new chat.
+  - **Chat list:** a panel beside the chat (a "Chats" drawer on small screens) lists the course's chats by date: Today, Yesterday, Previous 7 days, Older.
+    - New chats are titled automatically from the first question.
+    - Rename or delete a chat from its row. A renamed chat keeps its name.
+  - **Retention:** chats are kept for 90 days after their last message (backend setting). The API client is `src/api/chat.ts`.
 - **Lectures** (`/lectures`), **Lecture notes** (`/lectures/:id/notes`): Course materials, notes, and placeholders for quiz/recording.
 - **FAQ** (`/faq`): Expandable Q&A with search and categories.
-- **History** (`/history`): Student-only; past Q&A history.
+- **History** (`/history`): Student-only; past questions and answers from the Q&A log (`GET /api/qa/history`, backed by `qa_logs`), where answers can be disputed. Separate from saved chats: it lists single exchanges, not conversations, and leaves out grade-related exchanges, which `qa_logs` doesn't keep.
 - **Knowledge Base** (`/knowledge-base`): Instructor-only; syllabus, assignments, announcements, modules, vectorization status.
 - **Analytics** (`/analytics`, `/analytics/student/:studentId`): Instructor-only; Q&A analytics and per-student detail.
 - **Disputes** (`/disputes`): Instructor-only; Q&A dispute resolution.
