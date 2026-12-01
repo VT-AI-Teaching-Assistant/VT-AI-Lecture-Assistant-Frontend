@@ -283,13 +283,16 @@ const Chat = () => {
   const hasMessages = messages.length > 0;
 
   return (
-    <div className="chat-modern -m-4 sm:-m-6 lg:-m-8 h-[calc(100vh-4rem)] lg:h-screen bg-[#fafafa] overflow-y-auto">
+    <div className="chat-modern -mx-4 sm:-mx-6 lg:-mx-8 -my-8 h-[calc(100vh-4rem)] lg:h-screen bg-[#fafafa] flex">
+      {/* Chat column: messages scroll, the input stays below them */}
+      <div className="flex-1 min-w-0 flex flex-col">
       {/* Messages Area - scrollable */}
-      <div className="max-w-3xl mx-auto px-4 py-6 pb-44">
+      <div className="flex-1 overflow-y-auto">
+      <div className="max-w-3xl mx-auto px-4 py-6 min-h-full flex flex-col">
 
         {/* Welcome State */}
         {!hasMessages && (
-          <div className="flex flex-col items-center justify-center min-h-[calc(100vh-200px)] text-center">
+          <div className="flex-1 flex flex-col items-center justify-center text-center">
               {/* Logo/Icon */}
               <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-[#630031] to-[#8a1145] flex items-center justify-center mb-6 shadow-lg shadow-[#630031]/20">
                 <SparkleIcon className="w-8 h-8 text-white" />
@@ -451,10 +454,13 @@ const Chat = () => {
             </div>
           )}
         </div>
+      </div>
 
-      {/* Input Area - Fixed at bottom */}
-      <div className="fixed bottom-0 left-0 right-0 lg:left-64 bg-gradient-to-t from-[#fafafa] via-[#fafafa] to-transparent pt-8 z-10">
-        <div className="max-w-3xl mx-auto px-4 py-4">
+      {/* Input Area - below the messages */}
+      <div className="relative flex-shrink-0 bg-[#fafafa]">
+        {/* Fade the last lines of the conversation into the input area */}
+        <div className="pointer-events-none absolute -top-8 left-0 right-0 h-8 bg-gradient-to-t from-[#fafafa] to-transparent" />
+        <div className="max-w-3xl mx-auto px-4 pb-4 pt-2">
           <form onSubmit={handleSubmit}>
             <div className="relative bg-white border border-gray-200 rounded-2xl shadow-lg shadow-gray-200/50 focus-within:border-[#630031]/30 focus-within:shadow-xl focus-within:shadow-gray-300/50 transition-all duration-200">
               <textarea
@@ -486,6 +492,7 @@ const Chat = () => {
             AI can make mistakes. Please verify important information with course materials.
           </p>
         </div>
+      </div>
       </div>
     </div>
   );
