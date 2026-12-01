@@ -30,6 +30,10 @@ export const CourseProvider = ({ children }: { children: React.ReactNode }) => {
   const [availableCourses, setAvailableCourses] = useState<Course[]>([]);
   const [registeredCourses, setRegisteredCourses] = useState<Course[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  // User whose saved course context has finished loading. Until it matches the
+  // signed-in user, the context counts as loading, so ProtectedRoute waits instead of
+  // redirecting to /profile on the first render after a page reload.
+  const [initializedUserId, setInitializedUserId] = useState<string | null>(null);
   const { user, isAuthenticated } = useAuth();
 
   // Track if initial load has been done for current user to prevent duplicate calls
@@ -190,6 +194,8 @@ export const CourseProvider = ({ children }: { children: React.ReactNode }) => {
         console.error('CourseContext - Error during initialization:', error);
         // Reset loading state on error
         setIsLoading(false);
+      } finally {
+        setInitializedUserId(user.id);
       }
     };
 
@@ -201,6 +207,7 @@ export const CourseProvider = ({ children }: { children: React.ReactNode }) => {
     if (!user) {
       initialLoadDoneRef.current = null;
       pendingCourseIdRef.current = null;
+      setInitializedUserId(null);
       setSelectedCourseState(null);
       setAvailableCourses([]);
       setRegisteredCourses([]);
@@ -208,6 +215,8 @@ export const CourseProvider = ({ children }: { children: React.ReactNode }) => {
   }, [user]);
 
   const isCourseContextSet = Boolean(selectedCourse);
+  const isInitializing = isAuthenticated && Boolean(user) && initializedUserId !== user?.id;
+  const loading = isLoading || isInitializing;
 
   const value = useMemo<CourseContextValue>(
     () => ({
@@ -219,9 +228,9 @@ export const CourseProvider = ({ children }: { children: React.ReactNode }) => {
       loadAvailableCourses,
       loadRegisteredCourses,
       clearCourseContext,
-      isLoading,
+      isLoading: loading,
     }),
-    [selectedCourse, availableCourses, registeredCourses, isCourseContextSet, setSelectedCourse, loadAvailableCourses, loadRegisteredCourses, clearCourseContext, isLoading]
+    [selectedCourse, availableCourses, registeredCourses, isCourseContextSet, setSelectedCourse, loadAvailableCourses, loadRegisteredCourses, clearCourseContext, loading]
   );
 
   return <CourseContext.Provider value={value}>{children}</CourseContext.Provider>;
