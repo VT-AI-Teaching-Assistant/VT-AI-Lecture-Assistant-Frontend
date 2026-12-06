@@ -6,6 +6,23 @@ export interface QaRequest {
   question: string;
   courseId: number;
   courseName?: string;
+  /** Saved chat to continue; omit to start a new one. */
+  conversationId?: string;
+}
+
+/**
+ * Saved-chat IDs returned with an answer (on QaResponse, and on the stream's `done`).
+ * - conversationId is the chat the turn was saved to (new on a first turn).
+ * - All are null/absent if the turn couldn't be saved.
+ * - logId is null for grade questions.
+ * - redacted is true when the chat saved a placeholder instead of this answer (grade information).
+ */
+export interface QaConversationFields {
+  conversationId?: string | null;
+  messageId?: string | null;
+  logId?: number | null;
+  conversationTitle?: string | null;
+  redacted?: boolean;
 }
 
 export interface SourceInfo {
@@ -20,7 +37,7 @@ export interface SourceInfo {
   url: string | null;
 }
 
-export interface QaResponse {
+export interface QaResponse extends QaConversationFields {
   answer: string;
   question: string;
   courseId: number;
@@ -42,7 +59,7 @@ export interface QaStreamMeta {
 }
 
 /** `done` event of POST /qa/ask/stream. */
-export interface QaStreamDone {
+export interface QaStreamDone extends QaConversationFields {
   stopReason: string | null;
   inputTokens?: number | null;
   outputTokens?: number | null;
@@ -125,12 +142,18 @@ export class QaApiService {
   // Use 120 second timeout for chat operations
   private readonly QA_TIMEOUT = 120000; // 120 seconds
 
-  async askQuestion(question: string, courseId: number, courseName?: string): Promise<QaResponse> {
+  async askQuestion(
+    question: string,
+    courseId: number,
+    courseName?: string,
+    conversationId?: string
+  ): Promise<QaResponse> {
     try {
       const request: QaRequest = {
         question,
         courseId,
-        ...(courseName ? { courseName } : {})
+        ...(courseName ? { courseName } : {}),
+        ...(conversationId ? { conversationId } : {})
       };
 
       const response = await apiService.post<ApiResponse<QaResponse>>(
@@ -160,15 +183,22 @@ export class QaApiService {
    *
    * Resolves once the stream ends with `done` or `error`. Throws QaStreamError if the
    * request fails or the stream is cut off; an aborted `signal` rejects with AbortError.
+   * Pass conversationId to continue a saved chat; `done` carries the chat's IDs.
    */
   async askQuestionStream(
     question: string,
     courseId: number,
     courseName: string | undefined,
     handlers: QaStreamHandlers,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    conversationId?: string
   ): Promise<void> {
-    const request: QaRequest = { question, courseId, ...(courseName ? { courseName } : {}) };
+    const request: QaRequest = {
+      question,
+      courseId,
+      ...(courseName ? { courseName } : {}),
+      ...(conversationId ? { conversationId } : {}),
+    };
 
     const send = (token: string | null) =>
       fetch(`${apiService.getBaseURL()}/qa/ask/stream`, {
