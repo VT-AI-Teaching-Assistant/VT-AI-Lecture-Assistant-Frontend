@@ -116,3 +116,25 @@ export async function prepareImage(file: File): Promise<AttachedImage> {
   }
   return { id: newId(), name: file.name || 'image', mediaType, data, previewUrl: dataUrl };
 }
+
+/**
+ * A saved question starts with one line per attached image: "[Image not saved: <description>]",
+ * or "[Image not saved]" without a description (the backend's ChatService writes them).
+ */
+export const IMAGE_PLACEHOLDER_PATTERN = /^\[Image not saved(?::\s*(.*))?\]$/;
+
+/**
+ * Splits a saved question into its leading image placeholders (each one's description,
+ * or null) and the question itself. Only whole lines at the start count.
+ */
+export function splitImagePlaceholders(text: string): { descriptions: (string | null)[]; question: string } {
+  const lines = text.split('\n');
+  const descriptions: (string | null)[] = [];
+  let i = 0;
+  for (; i < lines.length; i++) {
+    const match = IMAGE_PLACEHOLDER_PATTERN.exec(lines[i]);
+    if (!match) break;
+    descriptions.push(match[1]?.trim() || null);
+  }
+  return { descriptions, question: lines.slice(i).join('\n') };
+}

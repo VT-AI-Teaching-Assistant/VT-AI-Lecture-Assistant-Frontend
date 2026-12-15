@@ -1,5 +1,13 @@
 import { describe, expect, it } from '@jest/globals';
-import { base64Bytes, checkImageFile, MAX_IMAGE_EDGE, MAX_IMAGES, MAX_ORIGINAL_BYTES, scaledSize } from './imageAttachments';
+import {
+  base64Bytes,
+  checkImageFile,
+  MAX_IMAGE_EDGE,
+  MAX_IMAGES,
+  MAX_ORIGINAL_BYTES,
+  scaledSize,
+  splitImagePlaceholders,
+} from './imageAttachments';
 
 describe('scaledSize', () => {
   it('leaves images within the limit alone', () => {
@@ -40,5 +48,36 @@ describe('base64Bytes', () => {
     expect(base64Bytes('YWJj')).toBe(3);
     expect(base64Bytes('YWI=')).toBe(2);
     expect(base64Bytes('YQ==')).toBe(1);
+  });
+});
+
+describe('splitImagePlaceholders', () => {
+  it('returns the question unchanged when there are no placeholders', () => {
+    expect(splitImagePlaceholders('When is HW2 due?')).toEqual({ descriptions: [], question: 'When is HW2 due?' });
+  });
+
+  it('pulls described and bare placeholders off the start, in order', () => {
+    const saved = [
+      "[Image not saved: Screenshot of a Python traceback: KeyError 'name', line 17]",
+      '[Image not saved]',
+      '[Image not saved: Photo of a recursion tree]',
+      'Can you help with these?',
+    ].join('\n');
+    expect(splitImagePlaceholders(saved)).toEqual({
+      descriptions: ["Screenshot of a Python traceback: KeyError 'name', line 17", null, 'Photo of a recursion tree'],
+      question: 'Can you help with these?',
+    });
+  });
+
+  it('keeps a multi-line question after the placeholders', () => {
+    expect(splitImagePlaceholders('[Image not saved]\nline one\nline two')).toEqual({
+      descriptions: [null],
+      question: 'line one\nline two',
+    });
+  });
+
+  it('ignores the phrase anywhere but a whole leading line', () => {
+    const text = 'Why does it say [Image not saved] here?\n[Image not saved]';
+    expect(splitImagePlaceholders(text)).toEqual({ descriptions: [], question: text });
   });
 });

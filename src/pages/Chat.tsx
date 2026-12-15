@@ -5,7 +5,7 @@ import { useCourse } from '../context/CourseContext';
 import { qaApiService, QaConversationFields, QaImage, QaStreamError, SourceInfo } from '../api/qa';
 import { chatApiService, ConversationMessage } from '../api/chat';
 import ChatHistoryPanel from '../components/ChatHistoryPanel';
-import { ChatBubbleLeftRightIcon, PaperClipIcon, PlusIcon, XMarkIcon } from '@heroicons/react/24/outline';
+import { ChatBubbleLeftRightIcon, PaperClipIcon, PhotoIcon, PlusIcon, XMarkIcon } from '@heroicons/react/24/outline';
 import { formatMarkdown } from '../utils/markdownFormatter';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -14,6 +14,7 @@ import {
   checkImageFile,
   MAX_IMAGES,
   prepareImage,
+  splitImagePlaceholders,
 } from '../utils/imageAttachments';
 
 // Stream answers as they're generated (POST /qa/ask/stream). Off unless set to "true".
@@ -57,6 +58,8 @@ type ChatMessage = {
   thinkingMs?: number | null;
   /** Previews of the images attached to a question sent in this session (images aren't saved). */
   imagePreviews?: string[];
+  /** A saved question's images, which weren't kept: each one's description, or null. */
+  unsavedImages?: (string | null)[];
 };
 
 /** Question text sent when a student attaches images without typing anything. */
@@ -80,12 +83,16 @@ const formatTimestamp = (date: Date): string => {
 
 /**
  * Saved messages as shown in the chat; a question not followed by an answer is marked.
- * Saved reasoning shows as a collapsed panel (redacted answers have none).
+ * Saved reasoning shows as a collapsed panel (redacted answers have none). A question's
+ * "[Image not saved: ...]" lines become placeholder tiles above it.
  */
 const toChatMessages = (saved: ConversationMessage[]): ChatMessage[] =>
   saved.map((m, i) => ({
     id: m.id,
-    text: m.content,
+    ...(m.role === 'user' ? (() => {
+      const { descriptions, question } = splitImagePlaceholders(m.content);
+      return { text: question, unsavedImages: descriptions.length > 0 ? descriptions : undefined };
+    })() : { text: m.content }),
     isUser: m.role === 'user',
     timestamp: formatTimestamp(new Date(m.createdAt)),
     sources: m.sources,
@@ -93,7 +100,7 @@ const toChatMessages = (saved: ConversationMessage[]): ChatMessage[] =>
     thinkingMs: m.thinkingMs ?? null,
     unanswered: m.role === 'user' && saved[i + 1]?.role !== 'assistant',
     redactedQuestion:
-      m.redacted && saved[i - 1]?.role === 'user' ? saved[i - 1].content : undefined,
+      m.redacted && saved[i - 1]?.role === 'user' ? splitImagePlaceholders(saved[i - 1].content).question : undefined,
   }));
 
 // Sparkle icon for AI
@@ -774,6 +781,26 @@ const Chat = () => {
                     >
                       {message.isUser ? (
                         <>
+                          {/* Images from a saved chat: not kept, shown with their descriptions */}
+                          {message.unsavedImages && (
+                            <div className="flex flex-wrap gap-2 mb-2">
+                              {message.unsavedImages.map((description, idx) => (
+                                <div
+                                  key={idx}
+                                  title={description ?? "This image wasn't saved with the chat."}
+                                  className="w-40 rounded-lg bg-white/15 border border-white/25 px-2.5 py-2 text-left"
+                                >
+                                  <div className="flex items-center gap-1.5 text-xs font-medium text-white/90">
+                                    <PhotoIcon className="w-4 h-4 flex-shrink-0" />
+                                    Image not saved
+                                  </div>
+                                  {description && (
+                                    <p className="mt-1 text-xs leading-snug text-white/75 line-clamp-3">{description}</p>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          )}
                           {message.imagePreviews && message.imagePreviews.length > 0 && (
                             <div className="flex flex-wrap gap-2 mb-2">
                               {message.imagePreviews.map((src, idx) => (
