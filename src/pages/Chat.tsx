@@ -43,7 +43,13 @@ type ChatMessage = {
   notSaved?: boolean;
   /** A saved answer replaced by a placeholder (grade information): the question to ask again. */
   redactedQuestion?: string;
+  /** The model's reasoning for this answer (Think toggle), shown in a collapsible panel. */
+  thinking?: string;
+  /** How long it thought, in ms, for the "Thought for Ns" label. */
+  thinkingMs?: number | null;
 };
+
+const formatThinkingTime = (ms: number): string => `Thought for ${Math.max(1, Math.round(ms / 1000))}s`;
 
 const newMessageId = (): string =>
   typeof crypto !== 'undefined' && 'randomUUID' in crypto
@@ -109,6 +115,47 @@ const LightbulbIcon = ({ className = "w-4 h-4" }: { className?: string }) => (
   </svg>
 );
 
+/**
+ * The model's reasoning above an answer: open while it streams in, then collapsed to
+ * "Thought for Ns" once the answer starts; click to expand it again.
+ */
+const ThinkingPanel = ({
+  thinking,
+  thinkingMs,
+  live,
+  open,
+  onToggle,
+}: {
+  thinking: string;
+  thinkingMs?: number | null;
+  live: boolean;
+  open: boolean;
+  onToggle: () => void;
+}) => (
+  <div className="mb-2 w-full">
+    <button
+      type="button"
+      onClick={onToggle}
+      disabled={live}
+      aria-expanded={open}
+      className="flex items-center gap-1.5 text-sm text-gray-500 hover:text-gray-700 disabled:hover:text-gray-500 transition-colors group"
+    >
+      <LightbulbIcon className={`w-4 h-4 ${live ? 'animate-pulse text-[#630031]' : ''}`} />
+      <span>{live ? 'Thinking…' : thinkingMs ? formatThinkingTime(thinkingMs) : 'Thought process'}</span>
+      {!live && (
+        <ChevronIcon className="w-3 h-3 text-gray-400 group-hover:text-gray-600" direction={open ? 'up' : 'down'} />
+      )}
+    </button>
+    {open && (
+      <div className="mt-2 border-l-2 border-gray-200 pl-3 max-h-72 overflow-y-auto animate-fadeIn">
+        <div className="prose prose-sm max-w-none text-gray-500 prose-p:text-gray-500 prose-li:text-gray-500 prose-headings:text-gray-600 prose-strong:text-gray-600">
+          {formatMarkdown(thinking)}
+        </div>
+      </div>
+    )}
+  </div>
+);
+
 // External link icon for clickable sources
 const ExternalLinkIcon = ({ className = "w-3.5 h-3.5" }: { className?: string }) => (
   <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -123,6 +170,8 @@ const Chat = () => {
   const [inputValue, setInputValue] = useState<string>('');
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [expandedSources, setExpandedSources] = useState<Set<string>>(new Set());
+  // Answers whose reasoning panel the user opened
+  const [expandedThinking, setExpandedThinking] = useState<Set<string>>(new Set());
   // Id of the AI message currently being streamed in, if any
   const [streamingId, setStreamingId] = useState<string | null>(null);
   // Opening a saved chat from the URL
@@ -182,6 +231,7 @@ const Chat = () => {
     activeConversationRef.current = id;
     setMessages([]);
     setExpandedSources(new Set());
+    setExpandedThinking(new Set());
     setConversationError(null);
     if (!id) {
       setIsLoadingConversation(false);
@@ -232,6 +282,7 @@ const Chat = () => {
     activeConversationRef.current = null;
     setMessages([]);
     setExpandedSources(new Set());
+    setExpandedThinking(new Set());
     setConversationError(null);
     setInputValue('');
   };
@@ -318,11 +369,20 @@ const Chat = () => {
     let sources: SourceInfo[] | null = null;
     let notSaved = false;
     let shown = false;
+    // Reasoning streams before the answer; timed here for "Thought for Ns" until the
+    // server's thinkingMs arrives with done
+    let thinking = '';
+    let thinkingStartedAt: number | null = null;
+    let thinkingMs: number | null = null;
 
     // Re-render at most once per animation frame, however fast chunks arrive
     const render = () => {
       renderFrameRef.current = null;
-      const message: ChatMessage = { id, text, isUser: false, timestamp, sources, notSaved };
+      const message: ChatMessage = {
+        id, text, isUser: false, timestamp, sources, notSaved,
+        thinking: thinking || undefined,
+        thinkingMs,
+      };
       if (!shown) {
         shown = true;
         setStreamingId(id);
@@ -356,12 +416,25 @@ const Chat = () => {
             sources = meta.sources.length > 0 ? meta.sources : null;
             if (shown) scheduleRender();
           },
+          onThinking: (chunk) => {
+            if (thinkingStartedAt === null) {
+              thinkingStartedAt = performance.now();
+            }
+            thinking += chunk;
+            scheduleRender();
+          },
           onDelta: (chunk) => {
+            if (thinkingStartedAt !== null && thinkingMs === null) {
+              thinkingMs = performance.now() - thinkingStartedAt;
+            }
             text += chunk;
             scheduleRender();
           },
           onDone: (done) => {
             notSaved = done.redacted === true;
+            if (typeof done.thinkingMs === 'number' && done.thinkingMs > 0) {
+              thinkingMs = done.thinkingMs;
+            }
             handleSavedTurn(done);
           },
           onError: (message) => {
@@ -398,6 +471,18 @@ const Chat = () => {
       setStreamingId(null);
       setIsLoading(false);
     }
+  };
+
+  const toggleThinkingPanel = (messageId: string) => {
+    setExpandedThinking(prev => {
+      const next = new Set(prev);
+      if (next.has(messageId)) {
+        next.delete(messageId);
+      } else {
+        next.add(messageId);
+      }
+      return next;
+    });
   };
 
   const toggleSources = (messageId: string) => {
@@ -575,6 +660,22 @@ const Chat = () => {
 
                   {/* Message Content */}
                   <div className={`flex flex-col ${message.isUser ? 'items-end' : 'items-start'} max-w-[85%]`}>
+                    {/* Reasoning: open while it streams in, collapsed once the answer starts */}
+                    {!message.isUser && message.thinking && (() => {
+                      const live = message.id === streamingId && !message.text;
+                      return (
+                        <ThinkingPanel
+                          thinking={message.thinking}
+                          thinkingMs={message.thinkingMs}
+                          live={live}
+                          open={live || expandedThinking.has(message.id)}
+                          onToggle={() => toggleThinkingPanel(message.id)}
+                        />
+                      );
+                    })()}
+
+                    {/* The answer (hidden while only reasoning has arrived) */}
+                    {(message.isUser || message.text || !message.thinking) && (
                     <div
                       className={`rounded-2xl px-4 py-3 ${
                         message.isUser
@@ -590,6 +691,7 @@ const Chat = () => {
                         </div>
                       )}
                     </div>
+                    )}
 
                     {/* Saved question that never got an answer */}
                     {message.isUser && message.unanswered && (

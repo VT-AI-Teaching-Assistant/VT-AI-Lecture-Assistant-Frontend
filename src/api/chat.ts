@@ -31,6 +31,8 @@ export interface ConversationMessage {
   sources: SourceInfo[] | null;
   logId: number | null;
   redacted?: boolean;
+  thinking?: string | null;
+  thinkingMs?: number | null;
   createdAt: string;
 }
 

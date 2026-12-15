@@ -65,14 +65,54 @@ export interface QaStreamDone extends QaConversationFields {
   stopReason: string | null;
   inputTokens?: number | null;
   outputTokens?: number | null;
+  thinkingMs?: number | null;
 }
 
 export interface QaStreamHandlers {
   onMeta?: (meta: QaStreamMeta) => void;
+  onThinking?: (text: string) => void;
   onDelta: (text: string) => void;
   onDone?: (done: QaStreamDone) => void;
-  /** The server reported an error after the stream started (any text so far stays valid). */
   onError?: (message: string) => void;
+}
+
+/**
+ * Calls the handler for one event of POST /qa/ask/stream. Returns whether it carried
+ * answer text and whether it ends the stream.
+ */
+export function dispatchQaStreamEvent(
+  event: string,
+  payload: any,
+  handlers: QaStreamHandlers
+): { text: boolean; finished: boolean } {
+  switch (event) {
+    case 'meta':
+      handlers.onMeta?.({
+        rid: payload.rid ?? null,
+        modelUsed: payload.modelUsed ?? null,
+        sources: payload.sources ?? [],
+      });
+      return { text: false, finished: false };
+    case 'thinking':
+      if (typeof payload.text === 'string') {
+        handlers.onThinking?.(payload.text);
+      }
+      return { text: false, finished: false };
+    case 'delta':
+      if (typeof payload.text === 'string') {
+        handlers.onDelta(payload.text);
+        return { text: true, finished: false };
+      }
+      return { text: false, finished: false };
+    case 'done':
+      handlers.onDone?.(payload);
+      return { text: false, finished: true };
+    case 'error':
+      handlers.onError?.(payload.message || 'Sorry, I encountered an error. Please try again.');
+      return { text: false, finished: true };
+    default:
+      return { text: false, finished: false };
+  }
 }
 
 /** A streamed request failed. `textReceived` says whether any answer text had arrived. */
@@ -177,7 +217,7 @@ export class QaApiService {
 
   /**
    * Streaming variant of askQuestion: POST /qa/ask/stream, with the answer arriving as
-   * Server-Sent Events (meta, delta..., done or error).
+   * Server-Sent Events (meta, thinking..., delta..., done or error).
    *
    * Uses fetch rather than axios (axios can't stream in the browser, and EventSource
    * can't POST or send an Authorization header), so the 401 refresh-and-retry that
@@ -231,30 +271,9 @@ export class QaApiService {
     let textReceived = false;
     let finished = false;
     await readSseStream(response.body, (event, data) => {
-      const payload = JSON.parse(data);
-      switch (event) {
-        case 'meta':
-          handlers.onMeta?.({
-            rid: payload.rid ?? null,
-            modelUsed: payload.modelUsed ?? null,
-            sources: payload.sources ?? [],
-          });
-          break;
-        case 'delta':
-          if (typeof payload.text === 'string') {
-            textReceived = true;
-            handlers.onDelta(payload.text);
-          }
-          break;
-        case 'done':
-          finished = true;
-          handlers.onDone?.(payload);
-          break;
-        case 'error':
-          finished = true;
-          handlers.onError?.(payload.message || 'Sorry, I encountered an error. Please try again.');
-          break;
-      }
+      const result = dispatchQaStreamEvent(event, JSON.parse(data), handlers);
+      textReceived = textReceived || result.text;
+      finished = finished || result.finished;
     });
 
     if (!finished) {
