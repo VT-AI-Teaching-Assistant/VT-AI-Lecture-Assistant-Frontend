@@ -10,6 +10,14 @@ export interface QaRequest {
   conversationId?: string;
   /** Think toggle: the model reasons first and streams it (POST /qa/ask/stream only). */
   thinking?: boolean;
+  /** Images attached to the question (at most 3; never saved). */
+  images?: QaImage[];
+}
+
+/** One attached image: its MIME type and base64 bytes (no data: URL prefix). */
+export interface QaImage {
+  mediaType: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';
+  data: string;
 }
 
 /**
@@ -188,14 +196,16 @@ export class QaApiService {
     question: string,
     courseId: number,
     courseName?: string,
-    conversationId?: string
+    conversationId?: string,
+    images?: QaImage[]
   ): Promise<QaResponse> {
     try {
       const request: QaRequest = {
         question,
         courseId,
         ...(courseName ? { courseName } : {}),
-        ...(conversationId ? { conversationId } : {})
+        ...(conversationId ? { conversationId } : {}),
+        ...(images && images.length > 0 ? { images } : {})
       };
 
       const response = await apiService.post<ApiResponse<QaResponse>>(
@@ -226,7 +236,8 @@ export class QaApiService {
    * Resolves once the stream ends with `done` or `error`. Throws QaStreamError if the
    * request fails or the stream is cut off; an aborted `signal` rejects with AbortError.
    * Pass conversationId to continue a saved chat; `done` carries the chat's IDs.
-   * Pass thinking to have the model reason before answering (the Think toggle).
+   * Pass thinking to have the model reason before answering (the Think toggle), and
+   * images to attach pictures to the question (students only).
    */
   async askQuestionStream(
     question: string,
@@ -235,7 +246,8 @@ export class QaApiService {
     handlers: QaStreamHandlers,
     signal?: AbortSignal,
     conversationId?: string,
-    thinking?: boolean
+    thinking?: boolean,
+    images?: QaImage[]
   ): Promise<void> {
     const request: QaRequest = {
       question,
@@ -243,6 +255,7 @@ export class QaApiService {
       ...(courseName ? { courseName } : {}),
       ...(conversationId ? { conversationId } : {}),
       ...(thinking ? { thinking: true } : {}),
+      ...(images && images.length > 0 ? { images } : {}),
     };
 
     const send = (token: string | null) =>

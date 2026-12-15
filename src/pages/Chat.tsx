@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import axios from 'axios';
 import { useCourse } from '../context/CourseContext';
-import { qaApiService, QaConversationFields, QaStreamError, SourceInfo } from '../api/qa';
+import { qaApiService, QaConversationFields, QaImage, QaStreamError, SourceInfo } from '../api/qa';
 import { chatApiService, ConversationMessage } from '../api/chat';
 import ChatHistoryPanel from '../components/ChatHistoryPanel';
 import { ChatBubbleLeftRightIcon, PaperClipIcon, PlusIcon, XMarkIcon } from '@heroicons/react/24/outline';
@@ -55,7 +55,13 @@ type ChatMessage = {
   thinking?: string;
   /** How long it thought, in ms, for the "Thought for Ns" label. */
   thinkingMs?: number | null;
+  /** Previews of the images attached to a question sent in this session (images aren't saved). */
+  imagePreviews?: string[];
 };
+
+/** Question text sent when a student attaches images without typing anything. */
+const imageOnlyQuestion = (count: number): string =>
+  count === 1 ? "What's in this image?" : "What's in these images?";
 
 const formatThinkingTime = (ms: number): string => `Thought for ${Math.max(1, Math.round(ms / 1000))}s`;
 
@@ -256,6 +262,8 @@ const Chat = () => {
     setMessages([]);
     setExpandedSources(new Set());
     setExpandedThinking(new Set());
+    setAttachments([]);
+    setAttachError(null);
     setConversationError(null);
     if (!id) {
       setIsLoadingConversation(false);
@@ -307,6 +315,8 @@ const Chat = () => {
     setMessages([]);
     setExpandedSources(new Set());
     setExpandedThinking(new Set());
+    setAttachments([]);
+    setAttachError(null);
     setConversationError(null);
     setInputValue('');
   };
@@ -329,7 +339,7 @@ const Chat = () => {
     }
   }, [inputValue]);
 
-  const getAIResponse = async (userMessage: string): Promise<void> => {
+  const getAIResponse = async (userMessage: string, images: QaImage[] = []): Promise<void> => {
     setIsLoading(true);
     const view = chatViewRef.current;
 
@@ -342,7 +352,8 @@ const Chat = () => {
         userMessage,
         selectedCourse.course_id,
         selectedCourse.title || undefined,
-        activeConversationRef.current ?? undefined
+        activeConversationRef.current ?? undefined,
+        images
       );
       if (view !== chatViewRef.current) return; // the user opened another chat meanwhile
 
@@ -380,10 +391,10 @@ const Chat = () => {
    * Streamed variant of getAIResponse: shows the answer as it's generated.
    * If the stream fails before any text arrives, falls back to getAIResponse.
    */
-  const getStreamedAIResponse = async (userMessage: string): Promise<void> => {
+  const getStreamedAIResponse = async (userMessage: string, images: QaImage[] = []): Promise<void> => {
     if (!selectedCourse) {
       // getAIResponse shows the "select a course" message
-      return getAIResponse(userMessage);
+      return getAIResponse(userMessage, images);
     }
 
     setIsLoading(true);
@@ -469,7 +480,8 @@ const Chat = () => {
         },
         controller.signal,
         activeConversationRef.current ?? undefined,
-        thinkingOn
+        thinkingOn,
+        images
       );
       if (!text) {
         text = 'Sorry, I encountered an error. Please try again.';
@@ -481,7 +493,7 @@ const Chat = () => {
       }
       if (!shown && !(error instanceof QaStreamError && error.textReceived)) {
         console.warn('Streaming failed before any text arrived; retrying without streaming:', error);
-        await getAIResponse(userMessage);
+        await getAIResponse(userMessage, images);
         return;
       }
       console.error('QA stream error:', error);
@@ -535,18 +547,23 @@ const Chat = () => {
 
   const handleSubmit = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault();
-    if (!inputValue.trim() || isLoading) return;
+    const images = canAttachImages ? attachments : [];
+    if ((!inputValue.trim() && images.length === 0) || isLoading || preparingImages > 0) return;
 
+    const query = inputValue.trim() || imageOnlyQuestion(images.length);
     const userMessage: ChatMessage = {
       id: newMessageId(),
-      text: inputValue.trim(),
+      text: query,
       isUser: true,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      imagePreviews: images.length > 0 ? images.map((i) => i.previewUrl) : undefined,
     };
     setMessages((prev) => [...prev, userMessage]);
-    const query = inputValue.trim();
     setInputValue('');
-    await (QA_STREAMING ? getStreamedAIResponse(query) : getAIResponse(query));
+    setAttachments([]);
+    setAttachError(null);
+    const qaImages: QaImage[] = images.map(({ mediaType, data }) => ({ mediaType, data }));
+    await (QA_STREAMING ? getStreamedAIResponse(query, qaImages) : getAIResponse(query, qaImages));
     // New chat, new title or new order: refresh the list (also after a failed answer,
     // whose question was still saved)
     setHistoryRefreshKey((k) => k + 1);
@@ -756,7 +773,21 @@ const Chat = () => {
                       }`}
                     >
                       {message.isUser ? (
-                        <p className="text-[15px] leading-relaxed whitespace-pre-wrap">{message.text}</p>
+                        <>
+                          {message.imagePreviews && message.imagePreviews.length > 0 && (
+                            <div className="flex flex-wrap gap-2 mb-2">
+                              {message.imagePreviews.map((src, idx) => (
+                                <img
+                                  key={idx}
+                                  src={src}
+                                  alt={`Attached image ${idx + 1}`}
+                                  className="max-h-40 max-w-[10rem] rounded-lg border border-white/30 object-cover"
+                                />
+                              ))}
+                            </div>
+                          )}
+                          <p className="text-[15px] leading-relaxed whitespace-pre-wrap">{message.text}</p>
+                        </>
                       ) : (
                         <div className="prose prose-sm max-w-none prose-headings:font-semibold prose-headings:text-gray-900 prose-p:text-gray-700 prose-a:text-[#630031] prose-code:text-[#630031] prose-code:bg-gray-100 prose-code:px-1 prose-code:py-0.5 prose-code:rounded prose-code:before:content-none prose-code:after:content-none">
                           {formatMarkdown(message.text)}
@@ -990,9 +1021,9 @@ const Chat = () => {
                 <button
                   type="submit"
                   aria-label="Send"
-                  disabled={!inputValue.trim() || isLoading || preparingImages > 0}
+                  disabled={(!inputValue.trim() && attachments.length === 0) || isLoading || preparingImages > 0}
                   className={`p-2 rounded-xl transition-all duration-200 ${
-                    inputValue.trim() && !isLoading && preparingImages === 0
+                    (inputValue.trim() || attachments.length > 0) && !isLoading && preparingImages === 0
                       ? 'bg-[#630031] text-white hover:bg-[#7a003d] shadow-md hover:shadow-lg'
                       : 'bg-gray-100 text-gray-400 cursor-not-allowed'
                   }`}
