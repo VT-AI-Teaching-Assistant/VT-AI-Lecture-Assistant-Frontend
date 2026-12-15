@@ -5,8 +5,16 @@ import { useCourse } from '../context/CourseContext';
 import { qaApiService, QaConversationFields, QaStreamError, SourceInfo } from '../api/qa';
 import { chatApiService, ConversationMessage } from '../api/chat';
 import ChatHistoryPanel from '../components/ChatHistoryPanel';
-import { ChatBubbleLeftRightIcon, PlusIcon } from '@heroicons/react/24/outline';
+import { ChatBubbleLeftRightIcon, PaperClipIcon, PlusIcon, XMarkIcon } from '@heroicons/react/24/outline';
 import { formatMarkdown } from '../utils/markdownFormatter';
+import { useAuth } from '../context/AuthContext';
+import {
+  ACCEPTED_IMAGE_TYPES,
+  AttachedImage,
+  checkImageFile,
+  MAX_IMAGES,
+  prepareImage,
+} from '../utils/imageAttachments';
 
 // Stream answers as they're generated (POST /qa/ask/stream). Off unless set to "true".
 const QA_STREAMING = process.env.REACT_APP_QA_STREAMING === 'true';
@@ -187,6 +195,17 @@ const Chat = () => {
   const [isHistoryOpen, setIsHistoryOpen] = useState<boolean>(false);
   // Think toggle: the model reasons before answering (streamed answers only)
   const [thinkingOn, setThinkingOn] = useState<boolean>(loadThinkingPreference);
+  // Images attached to the next question
+  const [attachments, setAttachments] = useState<AttachedImage[]>([]);
+  const [preparingImages, setPreparingImages] = useState<number>(0);
+  const [attachError, setAttachError] = useState<string | null>(null);
+  const [isDraggingImage, setIsDraggingImage] = useState<boolean>(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  // Live count for checks made while earlier images are still being prepared
+  const attachedCountRef = useRef<number>(0);
+  attachedCountRef.current = attachments.length + preparingImages;
+  const { user } = useAuth();
+  const canAttachImages = user?.role === 'student';
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const streamAbortRef = useRef<AbortController | null>(null);
@@ -539,6 +558,54 @@ const Chat = () => {
     saveThinkingPreference(next);
   };
 
+  /** Checks, scales and attaches image files (from the picker, a paste or a drop). */
+  const attachImageFiles = (files: File[]): void => {
+    if (!canAttachImages || files.length === 0) return;
+    setAttachError(null);
+    for (const file of files) {
+      const problem = checkImageFile(file, attachedCountRef.current);
+      if (problem) {
+        setAttachError(problem);
+        if (attachedCountRef.current >= MAX_IMAGES) break;
+        continue;
+      }
+      attachedCountRef.current += 1;
+      setPreparingImages((n) => n + 1);
+      prepareImage(file)
+        .then((image) => setAttachments((prev) => (prev.length < MAX_IMAGES ? [...prev, image] : prev)))
+        .catch((error) => setAttachError(error instanceof Error ? error.message : "That image couldn't be attached."))
+        .finally(() => setPreparingImages((n) => n - 1));
+    }
+  };
+
+  const removeAttachment = (id: string): void => {
+    setAttachments((prev) => prev.filter((a) => a.id !== id));
+    setAttachError(null);
+  };
+
+  const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>): void => {
+    if (!canAttachImages) return;
+    const files = Array.from(e.clipboardData.files).filter((f) => f.type.startsWith('image/'));
+    if (files.length > 0) {
+      e.preventDefault();
+      attachImageFiles(files);
+    }
+  };
+
+  const handleDragOver = (e: React.DragEvent<HTMLDivElement>): void => {
+    if (!canAttachImages || !Array.from(e.dataTransfer.types).includes('Files')) return;
+    e.preventDefault();
+    setIsDraggingImage(true);
+  };
+
+  const handleDrop = (e: React.DragEvent<HTMLDivElement>): void => {
+    setIsDraggingImage(false);
+    // Only file drops; dropped text goes into the textarea as usual
+    if (!canAttachImages || !Array.from(e.dataTransfer.types).includes('Files')) return;
+    e.preventDefault();
+    attachImageFiles(Array.from(e.dataTransfer.files));
+  };
+
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>): void => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
@@ -832,12 +899,41 @@ const Chat = () => {
         <div className="pointer-events-none absolute -top-8 left-0 right-0 h-8 bg-gradient-to-t from-[#fafafa] to-transparent" />
         <div className="max-w-3xl mx-auto px-4 pb-4 pt-2">
           <form onSubmit={handleSubmit}>
-            <div className="relative bg-white border border-gray-200 rounded-2xl shadow-lg shadow-gray-200/50 focus-within:border-[#630031]/30 focus-within:shadow-xl focus-within:shadow-gray-300/50 transition-all duration-200">
+            <div
+              onDragOver={handleDragOver}
+              onDragLeave={() => setIsDraggingImage(false)}
+              onDrop={handleDrop}
+              className={`relative bg-white border rounded-2xl shadow-lg shadow-gray-200/50 focus-within:border-[#630031]/30 focus-within:shadow-xl focus-within:shadow-gray-300/50 transition-all duration-200 ${
+                isDraggingImage ? 'border-[#630031] border-dashed bg-[#630031]/5' : 'border-gray-200'
+              }`}
+            >
+              {/* Images attached to the next question */}
+              {(attachments.length > 0 || preparingImages > 0) && (
+                <div className="flex flex-wrap gap-2 px-3 pt-3">
+                  {attachments.map((image) => (
+                    <div key={image.id} className="relative w-16 h-16 rounded-lg overflow-hidden border border-gray-200 bg-gray-50">
+                      <img src={image.previewUrl} alt={image.name} className="w-full h-full object-cover" />
+                      <button
+                        type="button"
+                        onClick={() => removeAttachment(image.id)}
+                        aria-label={`Remove ${image.name}`}
+                        className="absolute top-0.5 right-0.5 p-0.5 rounded-full bg-black/60 text-white hover:bg-black/80"
+                      >
+                        <XMarkIcon className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ))}
+                  {Array.from({ length: preparingImages }).map((_, i) => (
+                    <div key={`preparing-${i}`} className="w-16 h-16 rounded-lg border border-gray-200 bg-gray-100 animate-pulse" />
+                  ))}
+                </div>
+              )}
               <textarea
                 ref={textareaRef}
                 value={inputValue}
                 onChange={(e) => setInputValue(e.target.value)}
                 onKeyDown={handleKeyDown}
+                onPaste={handlePaste}
                 placeholder="Ask anything..."
                 maxLength={MAX_QUESTION_CHARS}
                 className="w-full px-4 pt-3 pb-1 bg-transparent resize-none focus:outline-none text-gray-900 placeholder-gray-400 text-[15px] leading-relaxed"
@@ -846,6 +942,33 @@ const Chat = () => {
                 disabled={isLoading || isLoadingConversation || Boolean(conversationError)}
               />
               <div className="flex items-center justify-between gap-2 px-2 pb-2">
+                <div className="flex items-center gap-1">
+                {/* Attach images (students only): also by pasting or dropping them on the box */}
+                {canAttachImages && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      disabled={attachments.length + preparingImages >= MAX_IMAGES || isLoading}
+                      aria-label="Attach images"
+                      title={`Attach up to ${MAX_IMAGES} images (or paste or drop them here). Images aren't saved with the chat.`}
+                      className="p-2 rounded-full text-gray-500 hover:text-gray-800 hover:bg-gray-100 disabled:opacity-40 disabled:hover:bg-transparent transition-colors"
+                    >
+                      <PaperClipIcon className="w-5 h-5" />
+                    </button>
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept={ACCEPTED_IMAGE_TYPES.join(',')}
+                      multiple
+                      className="hidden"
+                      onChange={(e) => {
+                        attachImageFiles(Array.from(e.target.files ?? []));
+                        e.target.value = ''; // so the same file can be picked again
+                      }}
+                    />
+                  </>
+                )}
                 {/* Think toggle: thinking is only shown on streamed answers */}
                 {QA_STREAMING ? (
                   <button
@@ -863,12 +986,13 @@ const Chat = () => {
                     Think
                   </button>
                 ) : <span />}
+                </div>
                 <button
                   type="submit"
                   aria-label="Send"
-                  disabled={!inputValue.trim() || isLoading}
+                  disabled={!inputValue.trim() || isLoading || preparingImages > 0}
                   className={`p-2 rounded-xl transition-all duration-200 ${
-                    inputValue.trim() && !isLoading
+                    inputValue.trim() && !isLoading && preparingImages === 0
                       ? 'bg-[#630031] text-white hover:bg-[#7a003d] shadow-md hover:shadow-lg'
                       : 'bg-gray-100 text-gray-400 cursor-not-allowed'
                   }`}
@@ -878,6 +1002,9 @@ const Chat = () => {
               </div>
             </div>
           </form>
+          {attachError && (
+            <p className="text-xs text-red-600 mt-2 px-1" role="alert">{attachError}</p>
+          )}
 
           <p className="text-xs text-gray-400 text-center mt-3 pb-2">
             AI can make mistakes. Please verify important information with course materials.
