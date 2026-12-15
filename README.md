@@ -26,6 +26,14 @@ React + TypeScript frontend for the Virginia Tech AI Lecture Assistant. It provi
     - New chats are titled automatically from the first question.
     - Rename or delete a chat from its row. A renamed chat keeps its name.
   - **Retention:** chats are kept for 90 days after their last message (backend setting). The API client is `src/api/chat.ts`.
+  - **Think toggle** (needs `REACT_APP_QA_STREAMING=true`): a "Think" button in the input box asks the model to reason before answering. It's remembered per browser (`localStorage` key `chat.thinking`).
+    - The reasoning streams into a panel above the answer ("Thinking…"), then collapses to "Thought for Ns" when the answer starts. Click it to read the reasoning again.
+    - The model may skip thinking on simple questions. On Sonnet 5.5 it can also send short notes between tool calls (e.g. before looking up grades) without the toggle; they show in the same panel.
+    - Reasoning is saved with the chat and shown again, collapsed, when it's reopened. Grade-related turns save no reasoning, like their answers.
+  - **Images (students and instructors):** attach up to 3 images to a question with the paperclip button, or by pasting or dropping them on the input box. PNG, JPEG, WebP and GIF (first frame) are accepted, up to 15 MB each before scaling.
+    - The browser scales each one to at most 1568 px on its longest edge (the answer model's limit; `MAX_IMAGE_EDGE` in `src/utils/imageAttachments.ts`). It sends them as base64 with the question, on both the streamed and regular endpoints.
+    - A question can be just images ("What's in this image?").
+    - **Images aren't saved.** In the chat where they were sent they show as thumbnails. In a reopened chat, each one is an "Image not saved" tile captioned with a one-line description the server wrote of it, which is also what the model sees on later turns.
 - **Lectures** (`/lectures`), **Lecture notes** (`/lectures/:id/notes`): Course materials, notes, and placeholders for quiz/recording.
 - **FAQ** (`/faq`): Expandable Q&A with search and categories.
 - **History** (`/history`): Student-only; past questions and answers from the Q&A log (`GET /api/qa/history`, backed by `qa_logs`), where answers can be disputed. Separate from saved chats: it lists single exchanges, not conversations, and leaves out grade-related exchanges, which `qa_logs` doesn't keep.
@@ -62,7 +70,7 @@ React + TypeScript frontend for the Virginia Tech AI Lecture Assistant. It provi
    - `REACT_APP_OAUTH_SERVER_URL` – Canvas OAuth server URL (e.g. `https://canvas.vt.edu` or mock server for dev).
    - `REACT_APP_OAUTH_CLIENT_ID` – OAuth client ID.
    - `REACT_APP_OAUTH_REDIRECT_URI` – OAuth redirect URI (e.g. `http://localhost:3000/auth/callback` for local dev).
-   - `REACT_APP_QA_STREAMING` – Set to `true` to show chat answers as they're generated (`POST /api/qa/ask/stream`, Server-Sent Events read with `fetch`). Off by default. If the request fails before any text arrives, the chat retries with the regular `POST /api/qa/ask`; an answer that errors or is cut off mid-stream keeps its partial text with a note, without sources.
+   - `REACT_APP_QA_STREAMING` – Set to `true` to show chat answers as they're generated (`POST /api/qa/ask/stream`, Server-Sent Events read with `fetch`). Off by default. If the request fails before any text arrives, the chat retries with the regular `POST /api/qa/ask`; an answer that errors or is cut off mid-stream keeps its partial text with a note, without sources. Also turns on the chat's Think toggle, since reasoning is only sent on the stream.
 
 3. **Start development server**
    ```bash
