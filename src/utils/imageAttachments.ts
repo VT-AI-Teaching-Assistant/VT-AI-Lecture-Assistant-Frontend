@@ -1,5 +1,6 @@
-// Images students attach to a chat question. They're scaled in the browser and sent as
-// base64 with the question; the server uses them for that answer only and never saves them.
+// Images students and instructors attach to a chat question. They're scaled in the browser
+// and sent as base64 with the question; the server uses them for that answer only and never
+// saves them.
 
 /** At most this many images per question (the backend and QA service enforce it too). */
 export const MAX_IMAGES = 3;

@@ -62,7 +62,7 @@ type ChatMessage = {
   unsavedImages?: (string | null)[];
 };
 
-/** Question text sent when a student attaches images without typing anything. */
+/** Question text sent when images are attached without any typed text. */
 const imageOnlyQuestion = (count: number): string =>
   count === 1 ? "What's in this image?" : "What's in these images?";
 
@@ -218,7 +218,7 @@ const Chat = () => {
   const attachedCountRef = useRef<number>(0);
   attachedCountRef.current = attachments.length + preparingImages;
   const { user } = useAuth();
-  const canAttachImages = user?.role === 'student';
+  const canAttachImages = user?.role === 'student' || user?.role === 'instructor';
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const streamAbortRef = useRef<AbortController | null>(null);
@@ -1001,7 +1001,7 @@ const Chat = () => {
               />
               <div className="flex items-center justify-between gap-2 px-2 pb-2">
                 <div className="flex items-center gap-1">
-                {/* Attach images (students only): also by pasting or dropping them on the box */}
+                {/* Attach images (students and instructors): also by pasting or dropping them on the box */}
                 {canAttachImages && (
                   <>
                     <button

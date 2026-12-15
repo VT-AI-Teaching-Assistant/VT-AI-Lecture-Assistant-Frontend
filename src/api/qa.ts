@@ -237,7 +237,7 @@ export class QaApiService {
    * request fails or the stream is cut off; an aborted `signal` rejects with AbortError.
    * Pass conversationId to continue a saved chat; `done` carries the chat's IDs.
    * Pass thinking to have the model reason before answering (the Think toggle), and
-   * images to attach pictures to the question (students only).
+   * images to attach pictures to the question (students and instructors).
    */
   async askQuestionStream(
     question: string,
