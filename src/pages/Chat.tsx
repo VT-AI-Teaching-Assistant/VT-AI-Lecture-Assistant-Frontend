@@ -14,6 +14,23 @@ const QA_STREAMING = process.env.REACT_APP_QA_STREAMING === 'true';
 // Same limit as the backend (QaRequest.MAX_QUESTION_CHARS) and the QA service
 const MAX_QUESTION_CHARS = 1000;
 
+// The Think toggle is remembered per browser.
+const THINKING_STORAGE_KEY = 'chat.thinking';
+const loadThinkingPreference = (): boolean => {
+  try {
+    return window.localStorage.getItem(THINKING_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+};
+const saveThinkingPreference = (on: boolean): void => {
+  try {
+    window.localStorage.setItem(THINKING_STORAGE_KEY, String(on));
+  } catch {
+    // Not remembered; the toggle still works for this page
+  }
+};
+
 type ChatMessage = {
   id: string;
   text: string;
@@ -84,6 +101,14 @@ const ChevronIcon = ({ className = "w-4 h-4", direction = "down" }: { className?
   </svg>
 );
 
+// Lightbulb icon for the Think toggle
+const LightbulbIcon = ({ className = "w-4 h-4" }: { className?: string }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
+    <path d="M9 18h6M10 21h4" strokeLinecap="round" strokeLinejoin="round"/>
+    <path d="M12 3a6 6 0 0 0-3.6 10.8c.6.45 1.1 1.2 1.1 2V16h5v-.2c0-.8.5-1.55 1.1-2A6 6 0 0 0 12 3Z" strokeLinecap="round" strokeLinejoin="round"/>
+  </svg>
+);
+
 // External link icon for clickable sources
 const ExternalLinkIcon = ({ className = "w-3.5 h-3.5" }: { className?: string }) => (
   <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -106,6 +131,8 @@ const Chat = () => {
   // Chat list: reloaded after each answer; a drawer below the lg breakpoint
   const [historyRefreshKey, setHistoryRefreshKey] = useState<number>(0);
   const [isHistoryOpen, setIsHistoryOpen] = useState<boolean>(false);
+  // Think toggle: the model reasons before answering (streamed answers only)
+  const [thinkingOn, setThinkingOn] = useState<boolean>(loadThinkingPreference);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const streamAbortRef = useRef<AbortController | null>(null);
@@ -344,7 +371,8 @@ const Chat = () => {
           },
         },
         controller.signal,
-        activeConversationRef.current ?? undefined
+        activeConversationRef.current ?? undefined,
+        thinkingOn
       );
       if (!text) {
         text = 'Sorry, I encountered an error. Please try again.';
@@ -413,6 +441,12 @@ const Chat = () => {
     // New chat, new title or new order: refresh the list (also after a failed answer,
     // whose question was still saved)
     setHistoryRefreshKey((k) => k + 1);
+  };
+
+  const toggleThinking = (): void => {
+    const next = !thinkingOn;
+    setThinkingOn(next);
+    saveThinkingPreference(next);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>): void => {
@@ -699,22 +733,42 @@ const Chat = () => {
                 onKeyDown={handleKeyDown}
                 placeholder="Ask anything..."
                 maxLength={MAX_QUESTION_CHARS}
-                className="w-full px-4 py-3 pr-14 bg-transparent resize-none focus:outline-none text-gray-900 placeholder-gray-400 text-[15px] leading-relaxed"
+                className="w-full px-4 pt-3 pb-1 bg-transparent resize-none focus:outline-none text-gray-900 placeholder-gray-400 text-[15px] leading-relaxed"
                 rows={1}
                 style={{ maxHeight: '200px' }}
                 disabled={isLoading || isLoadingConversation || Boolean(conversationError)}
               />
-              <button
-                type="submit"
-                disabled={!inputValue.trim() || isLoading}
-                className={`absolute right-2 bottom-2 p-2 rounded-xl transition-all duration-200 ${
-                  inputValue.trim() && !isLoading
-                    ? 'bg-[#630031] text-white hover:bg-[#7a003d] shadow-md hover:shadow-lg'
-                    : 'bg-gray-100 text-gray-400 cursor-not-allowed'
-                }`}
-              >
-                <SendIcon className="w-5 h-5" />
-              </button>
+              <div className="flex items-center justify-between gap-2 px-2 pb-2">
+                {/* Think toggle: thinking is only shown on streamed answers */}
+                {QA_STREAMING ? (
+                  <button
+                    type="button"
+                    onClick={toggleThinking}
+                    aria-pressed={thinkingOn}
+                    title={thinkingOn ? 'Thinking is on: reasons step by step before answering' : 'Turn on thinking for harder questions'}
+                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-sm border transition-colors ${
+                      thinkingOn
+                        ? 'bg-[#630031]/10 border-[#630031]/30 text-[#630031]'
+                        : 'bg-white border-gray-200 text-gray-500 hover:text-gray-800 hover:border-gray-300'
+                    }`}
+                  >
+                    <LightbulbIcon className="w-4 h-4" />
+                    Think
+                  </button>
+                ) : <span />}
+                <button
+                  type="submit"
+                  aria-label="Send"
+                  disabled={!inputValue.trim() || isLoading}
+                  className={`p-2 rounded-xl transition-all duration-200 ${
+                    inputValue.trim() && !isLoading
+                      ? 'bg-[#630031] text-white hover:bg-[#7a003d] shadow-md hover:shadow-lg'
+                      : 'bg-gray-100 text-gray-400 cursor-not-allowed'
+                  }`}
+                >
+                  <SendIcon className="w-5 h-5" />
+                </button>
+              </div>
             </div>
           </form>
 

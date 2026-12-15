@@ -8,6 +8,8 @@ export interface QaRequest {
   courseName?: string;
   /** Saved chat to continue; omit to start a new one. */
   conversationId?: string;
+  /** Think toggle: the model reasons first and streams it (POST /qa/ask/stream only). */
+  thinking?: boolean;
 }
 
 /**
@@ -184,6 +186,7 @@ export class QaApiService {
    * Resolves once the stream ends with `done` or `error`. Throws QaStreamError if the
    * request fails or the stream is cut off; an aborted `signal` rejects with AbortError.
    * Pass conversationId to continue a saved chat; `done` carries the chat's IDs.
+   * Pass thinking to have the model reason before answering (the Think toggle).
    */
   async askQuestionStream(
     question: string,
@@ -191,13 +194,15 @@ export class QaApiService {
     courseName: string | undefined,
     handlers: QaStreamHandlers,
     signal?: AbortSignal,
-    conversationId?: string
+    conversationId?: string,
+    thinking?: boolean
   ): Promise<void> {
     const request: QaRequest = {
       question,
       courseId,
       ...(courseName ? { courseName } : {}),
       ...(conversationId ? { conversationId } : {}),
+      ...(thinking ? { thinking: true } : {}),
     };
 
     const send = (token: string | null) =>
