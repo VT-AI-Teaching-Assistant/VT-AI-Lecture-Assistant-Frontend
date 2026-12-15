@@ -8,6 +8,16 @@ export interface QaRequest {
   courseName?: string;
   /** Saved chat to continue; omit to start a new one. */
   conversationId?: string;
+  /** Think toggle: the model reasons first and streams it (POST /qa/ask/stream only). */
+  thinking?: boolean;
+  /** Images attached to the question (at most 3; never saved). */
+  images?: QaImage[];
+}
+
+/** One attached image: its MIME type and base64 bytes (no data: URL prefix). */
+export interface QaImage {
+  mediaType: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';
+  data: string;
 }
 
 /**
@@ -63,14 +73,54 @@ export interface QaStreamDone extends QaConversationFields {
   stopReason: string | null;
   inputTokens?: number | null;
   outputTokens?: number | null;
+  thinkingMs?: number | null;
 }
 
 export interface QaStreamHandlers {
   onMeta?: (meta: QaStreamMeta) => void;
+  onThinking?: (text: string) => void;
   onDelta: (text: string) => void;
   onDone?: (done: QaStreamDone) => void;
-  /** The server reported an error after the stream started (any text so far stays valid). */
   onError?: (message: string) => void;
+}
+
+/**
+ * Calls the handler for one event of POST /qa/ask/stream. Returns whether it carried
+ * answer text and whether it ends the stream.
+ */
+export function dispatchQaStreamEvent(
+  event: string,
+  payload: any,
+  handlers: QaStreamHandlers
+): { text: boolean; finished: boolean } {
+  switch (event) {
+    case 'meta':
+      handlers.onMeta?.({
+        rid: payload.rid ?? null,
+        modelUsed: payload.modelUsed ?? null,
+        sources: payload.sources ?? [],
+      });
+      return { text: false, finished: false };
+    case 'thinking':
+      if (typeof payload.text === 'string') {
+        handlers.onThinking?.(payload.text);
+      }
+      return { text: false, finished: false };
+    case 'delta':
+      if (typeof payload.text === 'string') {
+        handlers.onDelta(payload.text);
+        return { text: true, finished: false };
+      }
+      return { text: false, finished: false };
+    case 'done':
+      handlers.onDone?.(payload);
+      return { text: false, finished: true };
+    case 'error':
+      handlers.onError?.(payload.message || 'Sorry, I encountered an error. Please try again.');
+      return { text: false, finished: true };
+    default:
+      return { text: false, finished: false };
+  }
 }
 
 /** A streamed request failed. `textReceived` says whether any answer text had arrived. */
@@ -146,14 +196,16 @@ export class QaApiService {
     question: string,
     courseId: number,
     courseName?: string,
-    conversationId?: string
+    conversationId?: string,
+    images?: QaImage[]
   ): Promise<QaResponse> {
     try {
       const request: QaRequest = {
         question,
         courseId,
         ...(courseName ? { courseName } : {}),
-        ...(conversationId ? { conversationId } : {})
+        ...(conversationId ? { conversationId } : {}),
+        ...(images && images.length > 0 ? { images } : {})
       };
 
       const response = await apiService.post<ApiResponse<QaResponse>>(
@@ -175,7 +227,7 @@ export class QaApiService {
 
   /**
    * Streaming variant of askQuestion: POST /qa/ask/stream, with the answer arriving as
-   * Server-Sent Events (meta, delta..., done or error).
+   * Server-Sent Events (meta, thinking..., delta..., done or error).
    *
    * Uses fetch rather than axios (axios can't stream in the browser, and EventSource
    * can't POST or send an Authorization header), so the 401 refresh-and-retry that
@@ -184,6 +236,8 @@ export class QaApiService {
    * Resolves once the stream ends with `done` or `error`. Throws QaStreamError if the
    * request fails or the stream is cut off; an aborted `signal` rejects with AbortError.
    * Pass conversationId to continue a saved chat; `done` carries the chat's IDs.
+   * Pass thinking to have the model reason before answering (the Think toggle), and
+   * images to attach pictures to the question (students and instructors).
    */
   async askQuestionStream(
     question: string,
@@ -191,13 +245,17 @@ export class QaApiService {
     courseName: string | undefined,
     handlers: QaStreamHandlers,
     signal?: AbortSignal,
-    conversationId?: string
+    conversationId?: string,
+    thinking?: boolean,
+    images?: QaImage[]
   ): Promise<void> {
     const request: QaRequest = {
       question,
       courseId,
       ...(courseName ? { courseName } : {}),
       ...(conversationId ? { conversationId } : {}),
+      ...(thinking ? { thinking: true } : {}),
+      ...(images && images.length > 0 ? { images } : {}),
     };
 
     const send = (token: string | null) =>
@@ -226,30 +284,9 @@ export class QaApiService {
     let textReceived = false;
     let finished = false;
     await readSseStream(response.body, (event, data) => {
-      const payload = JSON.parse(data);
-      switch (event) {
-        case 'meta':
-          handlers.onMeta?.({
-            rid: payload.rid ?? null,
-            modelUsed: payload.modelUsed ?? null,
-            sources: payload.sources ?? [],
-          });
-          break;
-        case 'delta':
-          if (typeof payload.text === 'string') {
-            textReceived = true;
-            handlers.onDelta(payload.text);
-          }
-          break;
-        case 'done':
-          finished = true;
-          handlers.onDone?.(payload);
-          break;
-        case 'error':
-          finished = true;
-          handlers.onError?.(payload.message || 'Sorry, I encountered an error. Please try again.');
-          break;
-      }
+      const result = dispatchQaStreamEvent(event, JSON.parse(data), handlers);
+      textReceived = textReceived || result.text;
+      finished = finished || result.finished;
     });
 
     if (!finished) {

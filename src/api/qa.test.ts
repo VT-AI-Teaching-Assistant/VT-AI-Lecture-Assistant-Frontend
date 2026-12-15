@@ -4,7 +4,7 @@
 import { describe, expect, it } from '@jest/globals';
 import { ReadableStream } from 'stream/web';
 import { TextDecoder, TextEncoder } from 'util';
-import { readSseStream } from './qa';
+import { dispatchQaStreamEvent, QaStreamHandlers, readSseStream } from './qa';
 
 // Jest 27's node environment doesn't expose these browser globals; Node has them.
 Object.assign(globalThis, { ReadableStream, TextDecoder, TextEncoder });
@@ -65,5 +65,41 @@ describe('readSseStream', () => {
     expect(await collect([': keep-alive\n\nevent: ping\n\nevent: delta\ndata: {"text":"z"}\n\n'])).toEqual([
       ['delta', '{"text":"z"}'],
     ]);
+  });
+});
+
+describe('dispatchQaStreamEvent', () => {
+  const recorder = () => {
+    const calls: Array<[string, unknown]> = [];
+    const handlers: QaStreamHandlers = {
+      onMeta: (m) => calls.push(['meta', m.rid]),
+      onThinking: (t) => calls.push(['thinking', t]),
+      onDelta: (t) => calls.push(['delta', t]),
+      onDone: (d) => calls.push(['done', d.thinkingMs]),
+      onError: (m) => calls.push(['error', m]),
+    };
+    return { calls, handlers };
+  };
+
+  it('sends thinking to onThinking, apart from the answer', () => {
+    const { calls, handlers } = recorder();
+    expect(dispatchQaStreamEvent('thinking', { text: 'Checking the syllabus.' }, handlers))
+      .toEqual({ text: false, finished: false });
+    expect(dispatchQaStreamEvent('delta', { text: 'Friday.' }, handlers)).toEqual({ text: true, finished: false });
+    expect(dispatchQaStreamEvent('done', { stopReason: 'end_turn', thinkingMs: 1200 }, handlers))
+      .toEqual({ text: false, finished: true });
+    expect(calls).toEqual([['thinking', 'Checking the syllabus.'], ['delta', 'Friday.'], ['done', 1200]]);
+  });
+
+  it('ignores thinking when no handler is given, and unknown events', () => {
+    const onDelta = (): void => {};
+    expect(dispatchQaStreamEvent('thinking', { text: 'x' }, { onDelta })).toEqual({ text: false, finished: false });
+    expect(dispatchQaStreamEvent('ping', {}, { onDelta })).toEqual({ text: false, finished: false });
+  });
+
+  it('ends the stream on error', () => {
+    const { calls, handlers } = recorder();
+    expect(dispatchQaStreamEvent('error', { message: 'Oops' }, handlers)).toEqual({ text: false, finished: true });
+    expect(calls).toEqual([['error', 'Oops']]);
   });
 });
