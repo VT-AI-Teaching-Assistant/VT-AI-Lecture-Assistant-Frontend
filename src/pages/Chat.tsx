@@ -64,7 +64,10 @@ const formatTimestamp = (date: Date): string => {
     : `${date.toLocaleDateString([], { month: 'short', day: 'numeric' })}, ${time}`;
 };
 
-/** Saved messages as shown in the chat; a question not followed by an answer is marked. */
+/**
+ * Saved messages as shown in the chat; a question not followed by an answer is marked.
+ * Saved reasoning shows as a collapsed panel (redacted answers have none).
+ */
 const toChatMessages = (saved: ConversationMessage[]): ChatMessage[] =>
   saved.map((m, i) => ({
     id: m.id,
@@ -72,6 +75,8 @@ const toChatMessages = (saved: ConversationMessage[]): ChatMessage[] =>
     isUser: m.role === 'user',
     timestamp: formatTimestamp(new Date(m.createdAt)),
     sources: m.sources,
+    thinking: m.role === 'assistant' && m.thinking ? m.thinking : undefined,
+    thinkingMs: m.thinkingMs ?? null,
     unanswered: m.role === 'user' && saved[i + 1]?.role !== 'assistant',
     redactedQuestion:
       m.redacted && saved[i - 1]?.role === 'user' ? saved[i - 1].content : undefined,
